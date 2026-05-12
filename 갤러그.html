@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>웹 브라우저 스텔스 갤러그 - 듀얼 파이터 에디션</title>
+    <style>
+        body {
+            background-color: #222;
+            color: white;
+            text-align: center;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin-top: 20px;
+        }
+        canvas {
+            background-color: black;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.3);
+            display: block;
+            margin: 10px auto;
+            border: 2px solid #555;
+        }
+        .info-panel {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>🚀 스텔스 전투기 vs 대왕 거미</h2>
+    
+    <div class="info-panel">
+        [ Score: <span id="currentScore">0</span> ] &nbsp; &nbsp;
+        [ Level: <span id="currentLevel">1</span> / 10 ] &nbsp; &nbsp;
+        <span style="color: #ff5555;">[ ❤️ 목숨: <span id="currentLives">3</span> ]</span>
+    </div>
+
+    <canvas id="gameCanvas" width="500" height="700"></canvas>
+    <p><b>조작:</b> 방향키 [ ← ], [ → ] 로 이동 / [ 스페이스바 ] 공격</p>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("currentScore");
+        const levelEl = document.getElementById("currentLevel");
+        const livesEl = document.getElementById("currentLives");
+
+        // --- 플레이어 및 시스템 변수 ---
+        let lives = 3;
+        let player = { 
+            x: 225, 
+            y: 620, 
+            width: 50, 
+            height: 40, 
+            dx: 0, 
+            speed: 6, 
+            isDual: false, 
+            state: 'active',
+            angle: 0,
+            captureStartTime: 0,
+            captureDuration: 0,
+            captureStartX: 0,
+            captureStartY: 0,
+            captureTargetX: 0,
+            captureTargetY: 0,
+            captureProgress: 0
+        }; 
+        let bullets = [];
+        let enemies = [];           // 빨간 거미
+        let yellowSpiders = [];     // 노란 거미
+        let score = 0;
+        let difficultyLevel = 1;    // 실제 레벨(내려가지 않음)
+        let enemyKillCount = 0;     // 작은 거미(빨간+노란) 처치 수
+
+        // 노란 거미: 레벨당 3마리, 4초 간격 스폰용 (레벨 2부터)
+        let yellowToSpawn = 0;
+        let yellowSpawnTimer = 0;
+
+        // 구출 비행기 애니메이션
+        let rescuedPlane = null;
+
+        let gameOver = false;
+        let gameStarted = false; 
+        let isPaused = false; 
+        let showLevelUp = false;
+
+        let playerRespawnTimer = 0;
+        let playerInvincibleTimer = 0;
+
+        // --- 대왕 거미(Boss) 및 거미줄 변수 ---
+        let boss = null;
+        let webs = [];
+
+        // 1. 전투기 그리기
+        function drawStealthFighter(ctx, x, y, width, height, bodyColor = "#00FF00") {
+            ctx.fillStyle = bodyColor;
+            ctx.beginPath();
+            ctx.moveTo(x + width / 2, y);
+            ctx.lineTo(x + width * 0.8, y + height * 0.3);
+            ctx.lineTo(x + width, y + height);
+            ctx.lineTo(x + width / 2, y + height * 0.7);
+            ctx.lineTo(x, y + height);
+            ctx.lineTo(x + width * 0.2, y + height * 0.3);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+            ctx.fillRect(x + width / 2 - 3, y + height * 0.3, 6, 12);
+        }
+
+        function drawRotatedStealthFighter(ctx, x, y, width, height, angle, bodyColor = "#00FF00") {
+            ctx.save();
+            ctx.translate(x + width / 2, y + height / 2);
+            ctx.rotate(angle);
+            drawStealthFighter(ctx, -width / 2, -height / 2, width, height, bodyColor);
+            ctx.restore();
+        }
+
+        // 빨간 거미
+        function drawSpider(ctx, x, y, width, height, text) {
+            ctx.fillStyle = "#FF0000";
+            ctx.beginPath();
+            ctx.ellipse(x + width / 2, y + height / 2, width / 2.5, height / 2.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = "#AA0000";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(x + width / 2, y + height * 0.4); ctx.lineTo(x + width, y + height * 0.2); ctx.lineTo(x + width * 0.9, y + height * 0.1);
+            ctx.moveTo(x + width / 2, y + height * 0.5); ctx.lineTo(x + width, y + height * 0.5); ctx.lineTo(x + width * 0.9, y + height * 0.4);
+            ctx.moveTo(x + width / 2, y + height * 0.6); ctx.lineTo(x + width, y + height * 0.8); ctx.lineTo(x + width * 0.9, y + height * 0.9);
+            ctx.moveTo(x + width / 2, y + height * 0.7); ctx.lineTo(x + width * 0.8, y + height * 1.1); ctx.lineTo(x + width * 0.7, y + height * 1.2);
+            ctx.moveTo(x + width / 2, y + height * 0.4); ctx.lineTo(x, y + height * 0.2); ctx.lineTo(x + width * 0.1, y + height * 0.1);
+            ctx.moveTo(x + width / 2, y + height * 0.5); ctx.lineTo(x, y + height * 0.5); ctx.lineTo(x + width * 0.1, y + height * 0.4);
+            ctx.moveTo(x + width / 2, y + height * 0.6); ctx.lineTo(x, y + height * 0.8); ctx.lineTo(x + width * 0.1, y + height * 0.9);
+            ctx.moveTo(x + width / 2, y + height * 0.7); ctx.lineTo(x + width * 0.2, y + height * 1.1); ctx.lineTo(x + width * 0.3, y + height * 1.2);
+            ctx.stroke();
+
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(x + width / 2 - 8, y + height * 0.2, 4, 4);
+            ctx.fillRect(x + width / 2 + 4, y + height * 0.2, 4, 4);
+
+            ctx.fillStyle = "#FFFFFF";
+            ctx.font = "bold 15px Arial";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(text, x + width / 2, y + height * 0.6);
+        }
+
+        // 노란 거미
+        function drawYellowSpider(ctx, x, y, width, height, text) {
+            ctx.fillStyle = "#FFFF00";
+            ctx.beginPath();
+            ctx.ellipse(x + width / 2, y + height / 2, width / 2.5, height / 2.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = "#FFCC00";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(x + width / 2, y + height * 0.4); ctx.lineTo(x + width, y + height * 0.2); ctx.lineTo(x + width * 0.9, y + height * 0.1);
+            ctx.moveTo(x + width / 2, y + height * 0.5); ctx.lineTo(x + width, y + height * 0.5); ctx.lineTo(x + width * 0.9, y + height * 0.4);
+            ctx.moveTo(x + width / 2, y + height * 0.6); ctx.lineTo(x + width, y + height * 0.8); ctx.lineTo(x + width * 0.9, y + height * 0.9);
+            ctx.moveTo(x + width / 2, y + height * 0.7); ctx.lineTo(x + width * 0.8, y + height * 1.1); ctx.lineTo(x + width * 0.7, y + height * 1.2);
+            ctx.moveTo(x + width / 2, y + height * 0.4); ctx.lineTo(x, y + height * 0.2); ctx.lineTo(x + width * 0.1, y + height * 0.1);
+            ctx.moveTo(x + width / 2, y + height * 0.5); ctx.lineTo(x, y + height * 0.5); ctx.lineTo(x + width * 0.1, y + height * 0.4);
+            ctx.moveTo(x + width / 2, y + height * 0.6); ctx.lineTo(x, y + height * 0.8); ctx.lineTo(x + width * 0.1, y + height * 0.9);
+            ctx.moveTo(x + width / 2, y + height * 0.7); ctx.lineTo(x + width * 0.2, y + height * 1.1); ctx.lineTo(x + width * 0.3, y + height * 1.2);
+            ctx.stroke();
+
+            ctx.fillStyle = "#000000";
+            ctx.font = "bold 15px Arial";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(text, x + width / 2, y + height * 0.55);
+        }
+
+        // --- 삼각형 거미줄 ---
+        function getWebTriangle(w) {
+            const L = w.currentLength;
+            const halfWidth = L * Math.tan(w.spreadAngle / 2);
+
+            const sx = w.spiderX;
+            const sy = w.spiderY;
+            const dx = w.dirX;
+            const dy = w.dirY;
+
+            const perpX = -dy;
+            const perpY = dx;
+
+            const endX = sx + dx * L;
+            const endY = sy + dy * L;
+
+            const P0 = { x: sx, y: sy };
+            const P1 = { x: endX + perpX * halfWidth, y: endY + perpY * halfWidth };
+            const P2 = { x: endX - perpX * halfWidth, y: endY - perpY * halfWidth };
+
+            return { P0, P1, P2 };
+        }
+
+        function drawWeb(ctx, w) {
+            if (w.currentLength <= 0) return;
+
+            const { P0, P1, P2 } = getWebTriangle(w);
+
+            ctx.fillStyle = "rgba(0, 255, 255, 0.25)";
+            ctx.strokeStyle = "rgba(0, 255, 255, 0.9)";
+            ctx.lineWidth = 2;
+
+            ctx.beginPath();
+            ctx.moveTo(P0.x, P0.y);
+            ctx.lineTo(P1.x, P1.y);
+            ctx.lineTo(P2.x, P2.y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.strokeStyle = "rgba(0, 200, 200, 0.5)";
+            ctx.lineWidth = 1;
+            const steps = 4;
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const midX1 = P0.x + (P1.x - P0.x) * t;
+                const midY1 = P0.y + (P1.y - P0.y) * t;
+                const midX2 = P0.x + (P2.x - P0.x) * t;
+                const midY2 = P0.y + (P2.y - P0.y) * t;
+                ctx.beginPath();
+                ctx.moveTo(midX1, midY1);
+                ctx.lineTo(midX2, midY2);
+                ctx.stroke();
+            }
+        }
+
+        function pointInTriangle(p, a, b, c) {
+            function sign(p1, p2, p3) {
+                return (p1.x - p3.x) * (p2.y - p3.y) -
+                       (p2.x - p3.x) * (p1.y - p3.y);
+            }
+            const d1 = sign(p, a, b);
+            const d2 = sign(p, b, c);
+            const d3 = sign(p, c, a);
+
+            const hasNeg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+            const hasPos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+
+            return !(hasNeg && hasPos);
+        }
+
+        // --- 키보드 ---
+        document.addEventListener("keydown", (e) => {
+            if (!gameStarted && e.code === "Enter") {
+                gameStarted = true;
+                return; 
+            }
+            if (gameStarted && !isPaused && !gameOver && player.state === 'active') {
+                if (e.code === "ArrowLeft") player.dx = -player.speed;
+                if (e.code === "ArrowRight") player.dx = player.speed;
+                if (e.code === "Space") shoot();
+            }
+        });
+
+        document.addEventListener("keyup", (e) => {
+            if (e.code === "ArrowLeft" || e.code === "ArrowRight") player.dx = 0;
+        });
+
+        function shoot() {
+            if (gameStarted && !gameOver && !isPaused && player.state === 'active') {
+                if (player.isDual) {
+                    bullets.push({ x: player.x + 23, y: player.y, width: 4, height: 15, speed: 10 });
+                    bullets.push({ x: player.x + 83, y: player.y, width: 4, height: 15, speed: 10 });
+                } else {
+                    bullets.push({ x: player.x + player.width / 2 - 2, y: player.y, width: 4, height: 15, speed: 10 });
+                }
+            }
+        }
+
+        // --- 피격 및 부활 ---
+        function handlePlayerHit(isCaptured) {
+            if (player.isDual) {
+                player.isDual = false;
+                player.width = 50;
+                player.x += 30;
+                playerInvincibleTimer = 120;
+                
+                if (isCaptured && boss) {
+                    boss.hasPlane = true;
+                    boss.state = 'escaping';
+                }
+                return;
+            }
+
+            lives--;
+            livesEl.innerText = lives;
+            player.state = isCaptured ? 'captured' : 'dead';
+
+            if (isCaptured && boss) {
+                boss.hasPlane = true;
+                startCaptureAnimation(boss);
+            }
+
+            if (lives > 0) {
+                playerRespawnTimer = 90;
+            } else {
+                setTimeout(() => { gameOver = true; }, 100);
+            }
+        }
+
+        function startCaptureAnimation(boss) {
+            const now = performance.now();
+            player.state = 'captured';
+            player.angle = 0;
+            player.captureStartTime = now;
+            player.captureDuration = 800;
+            player.captureProgress = 0;
+
+            const startCX = player.x + player.width / 2;
+            const startCY = player.y + player.height / 2;
+            player.captureStartX = startCX;
+            player.captureStartY = startCY;
+
+            const bossCX = boss.x + boss.width / 2;
+            const bossCY = boss.y + boss.height / 2;
+            const behindOffsetY = -boss.height * 0.6;
+
+            player.captureTargetX = bossCX;
+            player.captureTargetY = bossCY + behindOffsetY;
+        }
+
+        function updateCapturedPlayer(now) {
+            if (player.state !== 'captured') return;
+
+            const elapsed = now - player.captureStartTime;
+            let t = elapsed / player.captureDuration;
+            if (t > 1) t = 1;
+            player.captureProgress = t;
+
+            const cx = player.captureStartX + (player.captureTargetX - player.captureStartX) * t;
+            const cy = player.captureStartY + (player.captureTargetY - player.captureStartY) * t;
+
+            player.x = cx - player.width / 2;
+            player.y = cy - player.height / 2;
+
+            player.angle = 2 * Math.PI * t;
+
+            if (elapsed >= player.captureDuration) {
+                player.state = 'dead';
+
+                if (boss) {
+                    boss.webDisabled = true;
+                    webs = [];
+
+                    boss.state = 'upDown';
+                    boss.upDownBaseY = boss.y;
+                    const targetTop = boss.y - 80;
+                    boss.upDownTopY = Math.max(0, targetTop);
+                    boss.upDownDir = -1;
+                }
+            }
+        }
+
+        // 구출 비행기 애니메이션 (보라색 → 플레이어 옆으로 360도 회전 후 듀얼)
+        function startRescueAnimation(boss) {
+            const now = performance.now();
+            const planeX = boss.x + boss.width / 2 - 25;
+            const planeY = boss.y - 30;
+
+            const targetX = player.x + player.width + 10;
+            const targetY = player.y;
+
+            rescuedPlane = {
+                x: planeX,
+                y: planeY,
+                width: 50,
+                height: 40,
+                startX: planeX,
+                startY: planeY,
+                targetX,
+                targetY,
+                angle: 0,
+                startTime: now,
+                duration: 800,
+                progress: 0
+            };
+        }
+
+        function updateRescuedPlane(now) {
+            if (!rescuedPlane) return;
+
+            const elapsed = now - rescuedPlane.startTime;
+            let t = elapsed / rescuedPlane.duration;
+            if (t > 1) t = 1;
+            rescuedPlane.progress = t;
+
+            rescuedPlane.x = rescuedPlane.startX + (rescuedPlane.targetX - rescuedPlane.startX) * t;
+            rescuedPlane.y = rescuedPlane.startY + (rescuedPlane.targetY - rescuedPlane.startY) * t;
+            rescuedPlane.angle = 2 * Math.PI * t;
+
+            if (elapsed >= rescuedPlane.duration) {
+                if (!player.isDual) {
+                    player.isDual = true;
+                    if (player.state === 'active') {
+                        player.width = 110;
+                        player.x = Math.max(0, player.x - 30);
+                    }
+                }
+                rescuedPlane = null;
+            }
+        }
+
+        // --- 보스 소환/공격 ---
+        function spawnBoss() {
+            boss = {
+                x: canvas.width / 2 - 45,
+                y: -100,
+                width: 90,
+                height: 90,
+                hp: 5,
+                dx: 3,
+                dy: 2,
+                state: 'entering',
+                webTimer: 60 * (5 + Math.random() * 5),
+                hasPlane: false,
+                webDisabled: false,
+                upDownBaseY: 0,
+                upDownTopY: 0,
+                upDownDir: 0
+            };
+        }
+
+        function fireBossWeb() {
+            if (!boss) return;
+
+            const sx = boss.x + boss.width / 2;
+            const sy = boss.y + boss.height;
+
+            const dx = 0;
+            const dy = 1;
+
+            webs.push({
+                spiderX: sx,
+                spiderY: sy,
+                dirX: dx,
+                dirY: dy,
+                currentLength: 0,
+                maxLength: 700,
+                expandSpeed: 18,
+                spreadAngle: 40 * Math.PI / 180,
+                lifeTime: 0,
+                maxLifeTime: 90
+            });
+        }
+
+        function rectsOverlap(x1, y1, w1, h1, x2, y2, w2, h2) {
+            return !(
+                x1 + w1 <= x2 ||
+                x2 + w2 <= x1 ||
+                y1 + h1 <= y2 ||
+                y2 + h2 <= y1
+            );
+        }
+
+        // 빨간 거미 스폰 (레벨에 따라 확률 증가, 양수:음수 ≈ 2:1, 서로 안 겹치기)
+        function spawnEnemy() {
+            const baseSpawnChance = 0.02;
+            let spawnChance = baseSpawnChance * (1 + 0.15 * (difficultyLevel - 1));
+            spawnChance = Math.min(spawnChance, 0.5);
+
+            if (Math.random() < spawnChance) { 
+                const w = 55; 
+                const h = 55;
+                const currentSpeed = difficultyLevel; 
+
+                const maxAttempts = 20;
+                let attempts = 0;
+                let placed = false;
+
+                while (attempts < maxAttempts && !placed) {
+                    const x = Math.random() * (canvas.width - w);
+                    const y = -h;
+
+                    let overlap = false;
+                    for (let i = 0; i < enemies.length; i++) {
+                        const e = enemies[i];
+                        if (rectsOverlap(x, y, w, h, e.x, e.y, e.width, e.height)) {
+                            overlap = true;
+                            break;
+                        }
+                    }
+                    for (let i = 0; i < yellowSpiders.length && !overlap; i++) {
+                        const e = yellowSpiders[i];
+                        if (rectsOverlap(x, y, w, h, e.x, e.y, e.width, e.height)) {
+                            overlap = true;
+                            break;
+                        }
+                    }
+
+                    if (!overlap) {
+                        let value;
+                        if (Math.random() < 2 / 3) {
+                            value = Math.floor(Math.random() * 9) + 1;   // 1~9
+                        } else {
+                            value = -(Math.floor(Math.random() * 9) + 1); // -1~-9
+                        }
+
+                        const enemyText = value.toString();
+                        const enemyPoints = value;
+
+                        enemies.push({ 
+                            x, 
+                            y, 
+                            width: w, 
+                            height: h, 
+                            speed: currentSpeed, 
+                            text: enemyText, 
+                            points: enemyPoints 
+                        });
+
+                        placed = true;
+                    }
+
+                    attempts++;
+                }
+            }
+        }
+
+        // 노란 거미: 레벨당 3마리, 4초 간격 (레벨 2부터), 1~5, hp=3, 점수 2배
+        function spawnYellowSpider() {
+            const w = 55;
+            const h = 55;
+            const currentSpeed = difficultyLevel;
+
+            const maxAttempts = 20;
+            let attempts = 0;
+            let placed = false;
+
+            while (attempts < maxAttempts && !placed) {
+                const x = Math.random() * (canvas.width - w);
+                const y = -h;
+
+                let overlap = false;
+                for (let i = 0; i < enemies.length; i++) {
+                    const e = enemies[i];
+                    if (rectsOverlap(x, y, w, h, e.x, e.y, e.width, e.height)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+                for (let i = 0; i < yellowSpiders.length && !overlap; i++) {
+                    const e = yellowSpiders[i];
+                    if (rectsOverlap(x, y, w, h, e.x, e.y, e.width, e.height)) {
+                        overlap = true;
+                        break;
+                    }
+                }
+
+                if (!overlap) {
+                    const value = Math.floor(Math.random() * 5) + 1; // 1~5
+                    const enemyText = value.toString();
+                    const enemyPoints = value;
+
+                    yellowSpiders.push({
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                        speed: currentSpeed,
+                        text: enemyText,
+                        points: enemyPoints,
+                        hp: 3
+                    });
+
+                    placed = true;
+                }
+
+                attempts++;
+            }
+        }
+
+        // --- 게임 업데이트 ---
+        function update() {
+            if (!gameStarted || gameOver || isPaused) return;
+
+            const now = performance.now();
+
+            if (playerRespawnTimer > 0) {
+                playerRespawnTimer--;
+                if (playerRespawnTimer === 0) {
+                    player.state = 'active';
+                    player.y = 620;
+                    if (player.isDual) {
+                        player.width = 110;
+                        player.x = canvas.width / 2 - 55;
+                    } else {
+                        player.width = 50;
+                        player.x = canvas.width / 2 - 25;
+                    }
+                    playerInvincibleTimer = 120;
+                }
+            }
+            if (playerInvincibleTimer > 0) playerInvincibleTimer--;
+
+            updateCapturedPlayer(now);
+            updateRescuedPlane(now);
+
+            if (player.state === 'active') {
+                player.x += player.dx;
+                if (player.x < 0) player.x = 0;
+                if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+            }
+
+            for (let i = 0; i < bullets.length; i++) {
+                bullets[i].y -= bullets[i].speed;
+                if (bullets[i].y < 0) {
+                    bullets.splice(i, 1);
+                    i--;
+                }
+            }
+
+            // 보스 로직
+            if (boss) {
+                if (boss.state === 'entering') {
+                    boss.y += boss.dy;
+                    if (boss.y >= 120) boss.state = 'strafing';
+                } else if (boss.state === 'strafing') {
+                    boss.x += boss.dx;
+                    if (boss.x < 0 || boss.x + boss.width > canvas.width) boss.dx *= -1;
+                    
+                    if (!boss.webDisabled) {
+                        boss.webTimer--;
+                        if (boss.webTimer <= 0) {
+                            fireBossWeb();
+                            boss.webTimer = 60 * (5 + Math.random() * 5);
+                        }
+                    }
+                } else if (boss.state === 'escaping') {
+                    boss.y += 2.5;
+                    if (boss.y > canvas.height + 100) boss = null;
+                } else if (boss.state === 'upDown') {
+                    if (boss.upDownDir < 0) {
+                        boss.y -= boss.dy;
+                        if (boss.y <= boss.upDownTopY) {
+                            boss.y = boss.upDownTopY;
+                            boss.upDownDir = 1;
+                        }
+                    } else if (boss.upDownDir > 0) {
+                        boss.y += boss.dy;
+                        if (boss.y >= boss.upDownBaseY) {
+                            boss.y = boss.upDownBaseY;
+                            boss.state = 'strafing';
+                        }
+                    }
+                }
+
+                if (boss && player.state === 'active' && !playerInvincibleTimer &&
+                    player.x < boss.x + boss.width && player.x + player.width > boss.x &&
+                    player.y < boss.y + boss.height && player.y + player.height > boss.y) {
+                    handlePlayerHit(false); 
+                }
+            }
+
+            // 거미줄
+            for (let i = 0; i < webs.length; i++) {
+                let w = webs[i];
+
+                w.currentLength += w.expandSpeed;
+                if (w.currentLength > w.maxLength) w.currentLength = w.maxLength;
+
+                w.lifeTime++;
+                if (w.lifeTime > w.maxLifeTime) {
+                    webs.splice(i, 1);
+                    i--;
+                    continue;
+                }
+
+                if (player.state === 'active' && !playerInvincibleTimer && w.currentLength > 0) {
+                    const { P0, P1, P2 } = getWebTriangle(w);
+                    const pcx = player.x + player.width / 2;
+                    const pcy = player.y + player.height / 2;
+                    const p = { x: pcx, y: pcy };
+
+                    if (pointInTriangle(p, P0, P1, P2)) {
+                        webs.splice(i, 1);
+                        handlePlayerHit(true);
+                        break;
+                    }
+                }
+            }
+
+            // 노란 거미 스폰: 레벨 2 이상에서만, 레벨당 3마리, 4초 간격
+            if (yellowToSpawn > 0 && difficultyLevel >= 2) {
+                if (yellowSpawnTimer <= 0) {
+                    spawnYellowSpider();
+                    yellowToSpawn--;
+                    yellowSpawnTimer = 60 * 4;
+                } else {
+                    yellowSpawnTimer--;
+                }
+            }
+
+            // 일반 거미 스폰 + 이동
+            spawnEnemy();
+
+            for (let i = 0; i < enemies.length; i++) {
+                let e = enemies[i];
+                e.y += e.speed;
+                if (e.y > canvas.height) {
+                    enemies.splice(i, 1);
+                    i--; continue;
+                }
+
+                if (player.state === 'active' && !playerInvincibleTimer &&
+                    player.x < e.x + e.width && player.x + player.width > e.x &&
+                    player.y < e.y + e.height && player.y + player.height > e.y) {
+                    handlePlayerHit(false);
+                    enemies.splice(i, 1);
+                    i--; continue;
+                }
+            }
+
+            for (let i = 0; i < yellowSpiders.length; i++) {
+                let e = yellowSpiders[i];
+                e.y += e.speed;
+                if (e.y > canvas.height) {
+                    yellowSpiders.splice(i, 1);
+                    i--; continue;
+                }
+
+                if (player.state === 'active' && !playerInvincibleTimer &&
+                    player.x < e.x + e.width && player.x + player.width > e.x &&
+                    player.y < e.y + e.height && player.y + player.height > e.y) {
+                    handlePlayerHit(false);
+                    yellowSpiders.splice(i, 1);
+                    i--; continue;
+                }
+            }
+
+            // --- 총알 충돌 ---
+            for (let j = 0; j < bullets.length; j++) {
+                let b = bullets[j];
+                let hitSomething = false;
+
+                // 1. 보스
+                if (boss && b.x < boss.x + boss.width && b.x + b.width > boss.x &&
+                    b.y < boss.y + boss.height && b.y + b.height > boss.y) {
+                    boss.hp--;
+                    hitSomething = true;
+                    
+                    if (boss.hp <= 0) {
+                        score += 50;
+                        scoreEl.innerText = score;
+
+                        if (boss.hasPlane && !player.isDual) {
+                            startRescueAnimation(boss);
+                        }
+                        boss = null;
+                    }
+                }
+
+                if (hitSomething) {
+                    bullets.splice(j, 1);
+                    j--; continue;
+                }
+
+                // 2. 노란 거미
+                for (let i = 0; i < yellowSpiders.length; i++) {
+                    let e = yellowSpiders[i];
+                    if (b.x < e.x + e.width && b.x + b.width > e.x &&
+                        b.y < e.y + e.height && b.y + b.height > e.y) {
+                        
+                        e.hp--;
+                        hitSomething = true;
+
+                        if (e.hp <= 0) {
+                            score += e.points * 2;
+                            scoreEl.innerText = score;
+
+                            enemyKillCount++;
+
+                            // 레벨업: 30마리 당 +1 (최대 10)
+                            let newLevel = Math.min(10, Math.floor(enemyKillCount / 30) + 1);
+                            if (newLevel > difficultyLevel) {
+                                const from = Math.max(difficultyLevel + 1, 2);
+                                const to = newLevel;
+                                if (to >= from) {
+                                    yellowToSpawn += 3 * (to - from + 1);
+                                }
+                                difficultyLevel = newLevel;
+                                levelEl.innerText = difficultyLevel;
+
+                                isPaused = true;
+                                showLevelUp = true;
+
+                                setTimeout(() => {
+                                    isPaused = false;
+                                    showLevelUp = false;
+                                    if (!player.isDual) {
+                                        spawnBoss();
+                                    }
+                                }, 1000);
+                            }
+
+                            yellowSpiders.splice(i, 1);
+                        }
+                        break;
+                    }
+                }
+
+                if (hitSomething) {
+                    bullets.splice(j, 1);
+                    j--; continue;
+                }
+
+                // 3. 빨간 거미
+                for (let i = 0; i < enemies.length; i++) {
+                    let e = enemies[i];
+                    if (b.x < e.x + e.width && b.x + b.width > e.x &&
+                        b.y < e.y + e.height && b.y + b.height > e.y) {
+                        
+                        score += e.points;
+                        scoreEl.innerText = score;
+
+                        enemyKillCount++;
+
+                        let newLevel = Math.min(10, Math.floor(enemyKillCount / 30) + 1);
+                        if (newLevel > difficultyLevel) {
+                            const from = Math.max(difficultyLevel + 1, 2);
+                            const to = newLevel;
+                            if (to >= from) {
+                                yellowToSpawn += 3 * (to - from + 1);
+                            }
+                            difficultyLevel = newLevel;
+                            levelEl.innerText = difficultyLevel;
+
+                            isPaused = true;
+                            showLevelUp = true;
+
+                            setTimeout(() => {
+                                isPaused = false;
+                                showLevelUp = false;
+                                if (!player.isDual) {
+                                    spawnBoss();
+                                }
+                            }, 1000);
+                        }
+
+                        enemies.splice(i, 1);
+                        hitSomething = true;
+                        break;
+                    }
+                }
+
+                if (hitSomething) {
+                    bullets.splice(j, 1);
+                    j--;
+                }
+            }
+        }
+
+        // --- 그리기 ---
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (boss) {
+                if (boss.hasPlane) {
+                    drawStealthFighter(ctx, boss.x + boss.width / 2 - 25, boss.y - 30, 50, 40, "#A020F0");
+                }
+                
+                ctx.fillStyle = "#0055FF";
+                ctx.beginPath();
+                ctx.ellipse(boss.x + boss.width / 2, boss.y + boss.height / 2, boss.width / 2.5, boss.height / 2.2, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = "#00FFFF";
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                let w = boss.width; let h = boss.height; let x = boss.x; let y = boss.y;
+                ctx.moveTo(x + w/2, y + h*0.4); ctx.lineTo(x + w, y + h*0.2); ctx.lineTo(x + w*0.9, y + h*0.1);
+                ctx.moveTo(x + w/2, y + h*0.5); ctx.lineTo(x + w, y + h*0.5); ctx.lineTo(x + w*0.9, y + h*0.4);
+                ctx.moveTo(x + w/2, y + h*0.6); ctx.lineTo(x + w, y + h*0.8); ctx.lineTo(x + w*0.9, y + h*0.9);
+                ctx.moveTo(x + w/2, y + h*0.7); ctx.lineTo(x + w*0.8, y + h*1.1); ctx.lineTo(x + w*0.7, y + h*1.2);
+                ctx.moveTo(x + w/2, y + h*0.4); ctx.lineTo(x, y + h*0.2); ctx.lineTo(x + w*0.1, y + h*0.1);
+                ctx.moveTo(x + w/2, y + h*0.5); ctx.lineTo(x, y + h*0.5); ctx.lineTo(x + w*0.1, y + h*0.4);
+                ctx.moveTo(x + w/2, y + h*0.6); ctx.lineTo(x, y + h*0.8); ctx.lineTo(x + w*0.1, y + h*0.9);
+                ctx.moveTo(x + w/2, y + h*0.7); ctx.lineTo(x + w*0.2, y + h*1.1); ctx.lineTo(x + w*0.3, y + h*1.2);
+                ctx.stroke();
+
+                ctx.fillStyle = "yellow";
+                ctx.fillRect(x + w/2 - 12, y + h*0.2, 8, 8);
+                ctx.fillRect(x + w/2 + 4, y + h*0.2, 8, 8);
+
+                ctx.fillStyle = "red";
+                ctx.fillRect(x, y - 10, w, 5);
+                ctx.fillStyle = "#00FF00";
+                ctx.fillRect(x, y - 10, w * (boss.hp / 5), 5);
+            }
+
+            if (player.state === 'active') {
+                if (playerInvincibleTimer > 0 && Math.floor(Date.now() / 150) % 2 === 0) {
+                    // 깜빡임
+                } else {
+                    if (player.isDual) {
+                        drawStealthFighter(ctx, player.x, player.y, 50, 40, "#00FF00");
+                        drawStealthFighter(ctx, player.x + 60, player.y, 50, 40, "#00FF00");
+                    } else {
+                        drawStealthFighter(ctx, player.x, player.y, player.width, player.height, "#00FF00");
+                    }
+                }
+            } else if (player.state === 'captured') {
+                if (player.captureProgress < 1) {
+                    drawRotatedStealthFighter(ctx, player.x, player.y, player.width, player.height, player.angle, "#00FF00");
+                }
+            }
+
+            if (rescuedPlane) {
+                drawRotatedStealthFighter(ctx, rescuedPlane.x, rescuedPlane.y, rescuedPlane.width, rescuedPlane.height, rescuedPlane.angle, "#A020F0");
+            }
+
+            if (!gameStarted) {
+                if (player.state === 'active') drawStealthFighter(ctx, player.x, player.y, player.width, player.height, "#00FF00");
+                
+                ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.textAlign = "center";
+                ctx.fillStyle = "yellow";
+                ctx.font = "bold 35px Segoe UI";
+                ctx.fillText("🎮 듀얼 스텔스 갤러그", canvas.width / 2, canvas.height / 2 - 100);
+                
+                ctx.fillStyle = "white";
+                ctx.font = "18px Segoe UI";
+                ctx.fillText("✅ 거미 30마리 처치마다 레벨 업 (최대 10레벨)", canvas.width / 2, canvas.height / 2 - 40);
+                ctx.fillText("✅ 노란 거미: 레벨 2부터, 1~5점 / 3방 맞으면 죽고 점수는 2배", canvas.width / 2, canvas.height / 2 - 10);
+                ctx.fillText("✅ 노란 거미: 레벨마다 3마리, 4초 간격으로 등장 (위에서 아래로)", canvas.width / 2, canvas.height / 2 + 20);
+                ctx.fillStyle = "#A020F0";
+                ctx.fillText("👽 대왕거미 뒤 비행기를 구출하면", canvas.width / 2, canvas.height / 2 + 60);
+                ctx.fillStyle = "#00FF00";
+                ctx.fillText("✈️✈️ 구출 비행기가 360도 회전하며 옆으로 와 합체!", canvas.width / 2, canvas.height / 2 + 90);
+                
+                ctx.fillStyle = "#00FFFF";
+                ctx.font = "bold 24px Segoe UI";
+                ctx.fillText("👉 엔터(Enter) 키를 누르면 시작! 👈", canvas.width / 2, canvas.height / 2 + 140);
+                ctx.textAlign = "left";
+                return; 
+            }
+
+            ctx.fillStyle = "#FFFFFF";
+            bullets.forEach(b => ctx.fillRect(b.x, b.y, b.width, b.height));
+            webs.forEach(w => drawWeb(ctx, w));
+            enemies.forEach(e => drawSpider(ctx, e.x, e.y, e.width, e.height, e.text));
+            yellowSpiders.forEach(e => drawYellowSpider(ctx, e.x, e.y, e.width, e.height, e.text));
+
+            if (showLevelUp) {
+                ctx.fillStyle = "yellow";
+                ctx.font = "bold 60px Segoe UI";
+                ctx.textAlign = "center";
+                ctx.fillText("LEVEL " + difficultyLevel, canvas.width / 2, canvas.height / 2);
+                ctx.textAlign = "left"; 
+            }
+
+            if (gameOver) {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "red";
+                ctx.font = "bold 50px Segoe UI";
+                ctx.textAlign = "center";
+                ctx.fillText("GAME OVER", canvas.width / 2, canvas.height / 2);
+                ctx.fillStyle = "white";
+                ctx.font = "20px Segoe UI";
+                ctx.fillText(`최종 점수: ${score} (레벨 ${difficultyLevel})`, canvas.width / 2, canvas.height / 2 + 40);
+                ctx.fillText("새로고침(F5)을 눌러 다시 시작하세요", canvas.width / 2, canvas.height / 2 + 80);
+                ctx.textAlign = "left"; 
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (!gameOver || playerRespawnTimer > 0) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
